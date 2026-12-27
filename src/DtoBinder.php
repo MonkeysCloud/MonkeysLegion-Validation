@@ -6,12 +6,17 @@ namespace MonkeysLegion\Validation;
 
 use JsonException;
 use MonkeysLegion\Validation\Contracts\ValidatorInterface;
+use MonkeysLegion\Validation\Exceptions\InvalidFieldTypesException;
 use MonkeysLegion\Validation\Exceptions\InvalidPayloadJsonException;
 use MonkeysLegion\Validation\Exceptions\MissingFieldsException;
 
 use Psr\Http\Message\ServerRequestInterface;
 
 use ReflectionClass;
+use ReflectionIntersectionType;
+use ReflectionNamedType;
+use ReflectionType;
+use ReflectionUnionType;
 use RuntimeException;
 
 /**
@@ -37,14 +42,17 @@ final class DtoBinder
      *
      * @return array{dto: T, result: ValidationResult}
      *
+     * @param bool $strictTypes Check provided values without scalar coercion before constructing the DTO.
+     *
      * @throws RuntimeException      If DTO has no constructor
+     * @throws InvalidFieldTypesException If strict type checks fail
      * @throws \JsonException        On invalid JSON body
      * @throws \ReflectionException  On reflection failure
      */
-    public function bind(string $dtoClass, ServerRequestInterface $request): array
+    public function bind(string $dtoClass, ServerRequestInterface $request, bool $strictTypes = false): array
     {
         $data = $this->extractData($request);
-        $dto = $this->hydrateDto($dtoClass, $data);
+        $dto = $this->hydrateDto($dtoClass, $data, $strictTypes);
         $result = $this->validator->validate($dto);
 
         return ['dto' => $dto, 'result' => $result];
@@ -97,7 +105,7 @@ final class DtoBinder
      *
      * @return T
      */
-    private function hydrateDto(string $dtoClass, array $data): object
+    private function hydrateDto(string $dtoClass, array $data, bool $strictTypes): object
     {
         $ref = new ReflectionClass($dtoClass);
         $ctor = $ref->getConstructor();
@@ -108,12 +116,17 @@ final class DtoBinder
 
         $args = [];
         $missing = [];
+        $invalid = [];
 
         foreach ($ctor->getParameters() as $param) {
             $name = $param->getName();
 
             if (array_key_exists($name, $data)) {
-                $args[] = $data[$name];
+                $value = $data[$name];
+                if ($strictTypes && !self::accepts($param->getType(), $value, $ctor->getDeclaringClass())) {
+                    $invalid[] = $name;
+                }
+                $args[] = $value;
             } elseif ($param->isDefaultValueAvailable()) {
                 $args[] = $param->getDefaultValue();
             } elseif ($param->allowsNull()) {
@@ -127,7 +140,49 @@ final class DtoBinder
             throw new MissingFieldsException($dtoClass, $missing);
         }
 
+        if ($invalid !== []) {
+            throw new InvalidFieldTypesException($invalid);
+        }
+
         /** @var T */
         return $ref->newInstanceArgs($args);
+    }
+
+    /** @param ReflectionClass<object> $scope */
+    private static function accepts(?ReflectionType $type, mixed $value, ReflectionClass $scope): bool
+    {
+        if ($type === null) {
+            return true;
+        }
+        if ($value === null) {
+            return $type->allowsNull();
+        }
+        if ($type instanceof ReflectionUnionType) {
+            return array_any($type->getTypes(), static fn (ReflectionType $member): bool => self::accepts($member, $value, $scope));
+        }
+        if ($type instanceof ReflectionIntersectionType) {
+            return array_all($type->getTypes(), static fn (ReflectionType $member): bool => self::accepts($member, $value, $scope));
+        }
+        if (!$type instanceof ReflectionNamedType) {
+            return false;
+        }
+
+        return match ($name = $type->getName()) {
+            'mixed' => true,
+            'string' => is_string($value),
+            'int' => is_int($value),
+            'float' => is_float($value) || is_int($value),
+            'bool' => is_bool($value),
+            'true' => $value === true,
+            'false' => $value === false,
+            'null' => false,
+            'array' => is_array($value),
+            'object' => is_object($value),
+            'iterable' => is_iterable($value),
+            'callable' => is_callable($value),
+            'self' => is_object($value) && is_a($value, $scope->getName()),
+            'parent' => is_object($value) && ($parent = $scope->getParentClass()) !== false && is_a($value, $parent->getName()),
+            default => is_object($value) && is_a($value, $name),
+        };
     }
 }
