@@ -8,7 +8,8 @@ Attribute‑driven **DTO binding & validation** for the [MonkeysLegion](https://
 
 * **Self-validating constraints** — each `#[Email]`, `#[NotBlank]`, etc. validates itself (no monolithic if/else chain)
 * **PHP 8.4 property hooks** — `$result->isValid`, `$result->errors`, `$result->errorCount`
-* **24 built-in constraints** — strings, numbers, dates, collections, networking, cross-field, and more
+* **Built-in constraints** — strings, numbers, dates, collections, networking, cross-field, and more
+* **Fluent rules** — compose and reuse constraints without defining a DTO
 * **Automatic DTO binding** — JSON body + query parameters → strongly‑typed DTO
 * **PSR‑15 middleware** — validates, returns `422 Unprocessable Entity` on failure
 * **ValidationResult** — structured result object with field-level error queries
@@ -92,6 +93,24 @@ if ($result->hasErrorsFor('email')) {
     echo $result->firstError('email');
 }
 ```
+
+### Validate standalone values with fluent rules
+
+```php
+use MonkeysLegion\Validation\Attributes as Assert;
+use MonkeysLegion\Validation\Rule;
+
+$email = Rule::make()->required()->email();
+$result = $email->check($submittedEmail, 'email');
+
+$schedule = Rule::make()->required()->cron();
+$paymentId = Rule::make()->required()->iban();
+$vatNumber = Rule::make(new Assert\EuVatFormat('Enter a country-prefixed EU VAT number.'));
+```
+
+Each builder call returns a new rule. Rules evaluate in order and return the first error for that value, unlike DTO validation which collects errors. Use `then()` to append any `ConstraintInterface` implementation, and pass the parent object as `context` to `check()` for cross-field constraints. `required()` uses the same blank-value semantics as `NotBlank`; `length()` requires a string, and `range()` requires a numeric value before checking the bounds.
+
+`#[Cron]`, `#[Iban]` and `#[EuVatFormat]` also work directly on DTO properties. They accept `null` and empty strings unless paired with `#[NotBlank]`. Cron checks schedule syntax and supported aliases, not whether a job can run. IBAN checks country structure and checksum offline, not whether an account exists. EU VAT format checks country-prefix and identifier shape only; it does **not** validate a national checksum, registration, or eligibility. Use a separate authoritative lookup where those guarantees are needed.
 
 ### 4. PSR-15 middleware integration
 
