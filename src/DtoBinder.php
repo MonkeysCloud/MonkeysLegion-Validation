@@ -4,7 +4,10 @@ declare(strict_types=1);
 
 namespace MonkeysLegion\Validation;
 
+use JsonException;
 use MonkeysLegion\Validation\Contracts\ValidatorInterface;
+use MonkeysLegion\Validation\Exceptions\InvalidPayloadJsonException;
+use MonkeysLegion\Validation\Exceptions\MissingFieldsException;
 
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -68,7 +71,11 @@ final class DtoBinder
             $raw = (string) $request->getBody();
 
             if ($raw !== '') {
-                $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+                try {
+                    $decoded = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+                } catch (JsonException $error) {
+                    throw new InvalidPayloadJsonException($error->getMessage(), $error->getCode(), $error);
+                }
 
                 if (is_array($decoded)) {
                     $data = $decoded;
@@ -117,9 +124,7 @@ final class DtoBinder
         }
 
         if ($missing !== []) {
-            throw new RuntimeException(
-                "{$dtoClass} is missing required fields: " . implode(', ', $missing),
-            );
+            throw new MissingFieldsException($dtoClass, $missing);
         }
 
         /** @var T */
