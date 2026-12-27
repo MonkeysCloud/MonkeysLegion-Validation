@@ -6,6 +6,7 @@ namespace MonkeysLegion\Validation\Middleware;
 
 use LogicException;
 use MonkeysLegion\Validation\DtoBinder;
+use MonkeysLegion\Validation\Exceptions\InvalidFieldTypesException;
 use MonkeysLegion\Validation\Exceptions\InvalidPayloadJsonException;
 use MonkeysLegion\Validation\Exceptions\MissingFieldsException;
 use Psr\Http\Message\ResponseFactoryInterface;
@@ -39,12 +40,17 @@ final readonly class PrecognitiveValidationMiddleware implements MiddlewareInter
         $preview = $header !== [];
 
         try {
-            ['dto' => $dto, 'result' => $result] = $this->binder->bind($this->dtoClass, $request);
+            ['dto' => $dto, 'result' => $result] = $this->binder->bind($this->dtoClass, $request, strictTypes: true);
         } catch (InvalidPayloadJsonException) {
             return $this->errors(400, [['field' => 'body', 'message' => 'Invalid JSON body.']], $preview);
         } catch (MissingFieldsException $error) {
             return $this->errors(422, array_map(
                 static fn (string $field): array => ['field' => $field, 'message' => 'This field is required.'],
+                $error->fields,
+            ), $preview);
+        } catch (InvalidFieldTypesException $error) {
+            return $this->errors(422, array_map(
+                static fn (string $field): array => ['field' => $field, 'message' => 'This field has an invalid type.'],
                 $error->fields,
             ), $preview);
         }

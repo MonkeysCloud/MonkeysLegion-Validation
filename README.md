@@ -161,8 +161,8 @@ Attach `PrecognitiveValidationMiddleware` **last** on a POST, PUT, PATCH, or DEL
 
 In the route's middleware list, place `user-create-validation` after your guards. The handler reads the validated `dto` request attribute, as shown below. On an opted-in route:
 
-- `Precognition: true` validates the full DTO but never invokes the downstream action. Success is `204` with `Precognition-Success: true`; constraint errors and missing required fields return `422` with the usual `errors` list. Malformed JSON returns `400`. Preview responses echo `Precognition: true` and are not cacheable.
-- Without `Precognition`, a valid request proceeds to the action. Other values or repeated headers are rejected with `400` rather than treated as submissions.
+- `Precognition: true` validates the full DTO but never invokes the downstream action. Success is `204` with `Precognition-Success: true`; constraint errors, missing required fields, and mismatched field types return `422` with the usual `errors` list. Malformed JSON returns `400`. Preview responses echo `Precognition: true` and are not cacheable.
+- Without `Precognition`, a valid request proceeds to the action. Other values or repeated headers are rejected with `400` rather than treated as submissions. This middleware checks types without scalar coercion for both previews and submissions; send typed JSON or normalize parsed form values before binding (for example, a numeric string is not an `int`). Existing uses of `DtoBinder` that do not opt into strict type checks keep their previous behavior.
 
 Only send previews to explicitly configured routes; this header alone does not make other routes safe to call. Keep DTO constructors, validators, and middleware side-effect free where needed: only the downstream action is skipped. Put authorization in middleware, not in the skipped action. This is full-body validation, not partial-field filtering. For cross-origin use, explicitly allow the request header and expose `Precognition-Success` in the route's CORS policy.
 
